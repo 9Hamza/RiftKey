@@ -1,0 +1,12 @@
+# Build output
+bin/
+obj/
+out/
+*.exe
+
+# Personal data, never commit
+accounts.json*
+riftkey.log
+window.txt
+home.txt
+*.lnk

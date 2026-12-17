@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://ddragon.leagueoflegends.com; font-src 'self'">
+  <title>RiftKey</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="layers.css">
+  <link rel="stylesheet" href="live.css">
+</head>
+<body data-view="">
+  <div id="app" class="app">
+    <nav id="side" class="sidebar" aria-label="RiftKey">
+      <div class="group-label">Accounts</div>
+      <div id="tabs" class="tabs" role="tablist" aria-orientation="vertical"></div>
+      <button id="liveBar" class="nav live-bar" type="button" tabindex="-1"><span><b id="liveTitle"></b><small id="liveDetail"></small></span></button>
+      <button id="settingsButton" class="nav" type="button" tabindex="-1"><span>Settings</span></button>
+    </nav>
+    <main id="main" class="main">
+      <header id="header" class="top">
+        <div id="search" class="search">
+          <input id="searchInput" type="text" maxlength="60" placeholder="Search accounts" aria-label="Search accounts" spellcheck="false" autocomplete="off">
+          <button id="searchClear" class="clear" data-tip="Clear search" aria-label="Clear search" tabindex="-1"></button>
+        </div>
+        <button id="addButton" class="pill primary" type="button"><span>Add account</span></button>
+      </header>
+      <div id="list" class="list scroll" aria-label="Accounts"><div id="rows" class="rows"></div></div>
+      <section id="busy" class="busy" aria-live="polite">
+        <div class="track"><i></i></div>
+        <p class="working">Working<span>.</span><span>.</span><span>.</span></p>
+        <h2 id="busyTitle"></h2>
+        <p id="busyDetail"></p>
+        <button id="busyCancel" class="pill outline">Cancel</button>
+      </section>
+      <div id="spot" class="spot"></div>
+    </main>
+    <div id="status" class="status" role="status"><i></i><span></span></div>
+  </div>
+  <div id="layers"></div>
+  <div id="tip" class="tip"></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

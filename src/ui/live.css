@@ -1,0 +1,70 @@
+/* Live in the sidebar */
+.live-bar { min-height: 52px; }
+.live-bar b, .live-bar small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.live-bar b { font-weight: 600; line-height: 18px; }
+.live-bar small { font-size: 12px; line-height: 16px; font-weight: 400; color: var(--faint); }
+.live-bar.now, [data-view="live"] .live-bar.now { background: var(--red); border-color: var(--red); color: #fff; }
+.live-bar.now:hover { background: var(--red-hover); border-color: var(--red-hover); }
+.live-bar.now small { color: #fff; }
+
+/* The page */
+.live .grow { flex: 1; min-width: 0; }
+.live small { display: block; font-size: 12px; line-height: 17px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-empty { padding: 130px 30px 0; text-align: center; color: var(--muted); line-height: 20px; }
+.live-empty h2 { font-size: 22.7px; line-height: 30px; margin-bottom: 8px; color: var(--chalk); }
+.draft-top ~ .live-empty { padding-top: 70px; }
+.live-note, .live-source { font-size: 12px; color: var(--faint); margin: -14px 4px 10px; }
+.live-source { margin: 0 4px 12px; }
+.face { width: 36px; height: 36px; border-radius: 6px; flex: none; display: block; background: var(--field); }
+.face.big { width: 48px; height: 48px; }
+.rate { font-weight: 700; color: var(--chalk); }
+.rate.good { color: var(--teal); }
+.rate.bad { color: var(--alert); }
+.tip-text { font-size: 13px; line-height: 20px; color: var(--chalk); user-select: text; }
+.tip-text.boxed { padding: 14px 16px; margin-bottom: 18px; background: var(--glass); border: 1px solid var(--edge); border-radius: var(--corner); }
+
+/* Champion select */
+.draft-top { display: flex; gap: 40px; margin-bottom: 20px; }
+.role { width: 220px; }
+.enemies { display: flex; gap: 8px; min-height: 42px; align-items: flex-start; }
+.enemies .quiet { color: var(--faint); line-height: 42px; }
+.enemy { width: 50px; border-radius: var(--corner); text-align: center; }
+.enemy .face { margin: 0 auto; width: 42px; height: 42px; border: 2px solid transparent; opacity: .6; transition: opacity .13s, border-color .13s; }
+.enemy small { font-size: 11px; color: var(--faint); }
+.enemy:hover .face { opacity: 1; }
+.enemy.on .face { opacity: 1; border-color: var(--red); }
+.enemy.on small { color: var(--chalk); }
+.pick, .pick-head { display: grid; grid-template-columns: 48px minmax(0, 5fr) minmax(0, 5fr) minmax(0, 6fr) minmax(128px, 4fr); align-items: center; gap: 16px; padding: 0 20px 0 14px; }
+.pick { height: 72px; border-top: 1px solid var(--line); }
+.pick.mine { grid-template-columns: 48px minmax(0, 1fr) auto; border: 0; height: 78px; }
+.pick .lane { color: var(--muted); }
+.pick .why small { white-space: normal; }
+.pick-head { height: 32px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: var(--faint); }
+.pick-head span:first-child { grid-column: 1 / 3; }
+.pick-head span:last-child { text-align: right; }
+/* Side by side when there is room, one above the other when not */
+.pair, .teams { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 0 20px; align-items: start; }
+.pick-name { display: block; font-size: 16px; line-height: 21px; font-weight: 700; }
+.numbers { text-align: right; flex: none; }
+.numbers .rate { font-size: 20px; line-height: 24px; }
+.verdict { display: inline-block; margin-left: 8px; padding: 0 7px; height: 18px; border-radius: 4px; font-size: 11px; line-height: 18px; font-weight: 700; vertical-align: 2px; background: var(--quiet); color: var(--muted); }
+.verdict.favored { color: var(--teal); }
+.verdict.hard { color: var(--alert); }
+.fact { display: flex; gap: 12px; padding: 10px 16px; line-height: 18px; }
+.fact + .fact { border-top: 1px solid var(--line); }
+.fact span { width: 84px; flex: none; color: var(--muted); }
+.fact b { font-weight: 600; }
+
+/* The running game */
+.player, .player-head { display: grid; grid-template-columns: 36px minmax(0, 1fr) 60px 102px 116px; column-gap: 10px; align-items: center; }
+.player { height: 53px; padding: 0 10px 0 9px; border-left: 2px solid transparent; }
+.player + .player { border-top: 1px solid var(--line); }
+.player.me { border-left-color: var(--chalk); }
+.player.opponent { border-left-color: var(--red); }
+.player b { display: block; font-weight: 700; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player small { font-size: 11.3px; line-height: 16px; }
+.player .score { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.player-head { padding: 0 10px 0 4px; margin-bottom: 6px; font-size: 11px; line-height: 18px; font-weight: 800; text-transform: uppercase; color: var(--faint); }
+.player-head span:first-child { grid-column: 1 / 3; color: var(--label); }
+.player-head span { white-space: nowrap; }
+.team { margin-bottom: 18px; overflow: hidden; }
