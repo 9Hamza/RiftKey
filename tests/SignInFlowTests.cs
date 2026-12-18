@@ -102,6 +102,7 @@ namespace RiftKey.Tests
         [Fact]
         public async Task Signs_in_remembers_what_riot_said_and_closes()
         {
+            _store.CloseAfterSignIn = true;
             await SignIn();
             Assert.Equal(new[] { "close", "clear", "launch", "type", "play" }, _riot.Calls);
             Assert.Equal("one/secret", _riot.Typed);
@@ -112,6 +113,14 @@ namespace RiftKey.Tests
             Assert.Equal("EUW", saved.Accounts[0].Server);
             Assert.True(_ui.Closed);
             Assert.False(_flow.IsBusy);
+        }
+
+        [Fact]
+        public async Task Stays_open_after_signing_in_unless_asked_to_step_aside()
+        {
+            await SignIn();
+            Assert.False(_store.CloseAfterSignIn);
+            Assert.False(_ui.Closed);
         }
 
         [Fact]

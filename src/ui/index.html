@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://ddragon.leagueoflegends.com; font-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://ddragon.leagueoflegends.com https://raw.communitydragon.org; font-src 'self'">
   <title>RiftKey</title>
   <link rel="icon" href="icon.svg">
   <link rel="stylesheet" href="app.css">
@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="live.css">
 </head>
 <body data-view="">
+  <div class="dragbar"></div>
+  <div id="sizebar" class="sizebar"><i></i></div>
   <div id="app" class="app">
     <nav id="side" class="sidebar" aria-label="RiftKey">
       <div class="group-label">Accounts</div>
@@ -20,10 +22,16 @@
     <main id="main" class="main">
       <header id="header" class="top">
         <div id="search" class="search">
-          <input id="searchInput" type="text" maxlength="60" placeholder="Search accounts" aria-label="Search accounts" spellcheck="false" autocomplete="off">
+          <button id="searchButton" type="button" data-tip="Search accounts" aria-label="Search accounts" tabindex="-1"></button>
+          <input id="searchInput" type="text" maxlength="60" placeholder="Search accounts" aria-label="Search accounts" spellcheck="false" autocomplete="off" tabindex="-1">
           <button id="searchClear" class="clear" data-tip="Clear search" aria-label="Clear search" tabindex="-1"></button>
         </div>
-        <button id="addButton" class="pill primary" type="button"><span>Add account</span></button>
+        <div class="tools">
+          <span id="ranksAge" class="age"></span>
+          <button id="refreshButton" class="pill outline tool" type="button" data-tip="Asks the stats sites to update, then reads the new ranks"><span>Refresh ranks</span></button>
+          <button id="resetButton" class="pill outline tool" type="button" data-tip="Closes League and the Riot Client and starts them fresh"><span>Reset client</span></button>
+          <button id="addButton" class="pill primary" type="button"><span>Add account</span></button>
+        </div>
       </header>
       <div id="list" class="list scroll" aria-label="Accounts"><div id="rows" class="rows"></div></div>
       <section id="busy" class="busy" aria-live="polite">
@@ -33,7 +41,6 @@
         <p id="busyDetail"></p>
         <button id="busyCancel" class="pill outline">Cancel</button>
       </section>
-      <div id="spot" class="spot"></div>
     </main>
     <div id="status" class="status" role="status"><i></i><span></span></div>
   </div>

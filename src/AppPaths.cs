@@ -18,6 +18,9 @@ namespace RiftKey
         public string InstalledExe => Path.Combine(Home, ExeName);
         public string WebViewData => Path.Combine(Local, "WebView2");
         public string HomePointer => Path.Combine(Local, "home.txt");
+        public string RanksFile => Path.Combine(Local, "ranks.json");
+        /// <summary>What the stats sites said, kept apart from the accounts.</summary>
+        public string SiteCache => Path.Combine(Local, "sites");
         public string WindowFile => Path.Combine(Local, "window.txt");
         public string LeftoverPointer => Path.Combine(Local, "leftover.txt");
 

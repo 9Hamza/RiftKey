@@ -1,5 +1,5 @@
 // The sidebar's folders, and the search box above the list.
-import { $, post, state, el, button, icon, accountsIn } from './core.js';
+import { $, post, state, el, button, icon, accountsIn, ago } from './core.js';
 import { closeAll } from './layers.js';
 import { folderMenu, newFolder } from './actions.js';
 
@@ -72,6 +72,7 @@ export const isSearching = () => document.activeElement === $('searchInput');
 /** Puts the cursor in the box. A first letter replaces what was there. */
 export function openSearch(firstLetter = '') {
   const input = $('searchInput');
+  $('search').classList.add('open');
   if (firstLetter) input.value = firstLetter;
   input.focus();
   if (!firstLetter) input.select();
@@ -83,11 +84,37 @@ export function closeSearch() {
   const hadText = input.value !== '';
   input.value = '';
   input.blur();
+  $('search').classList.remove('open');
   if (hadText) onChange(true);
 }
 
+// ---- Ranks and the client ----
+
+/** The oldest rank on show, so the line never claims more than is true. */
+function ranksAge() {
+  const times = state.accounts.map(a => a.ranks?.updatedAt).filter(Boolean).sort();
+  return times.length ? `Ranks updated ${ago(times[0])}` : '';
+}
+
+export function renderTools() {
+  const { busy, done, total } = state.ranks;
+  const refresh = $('refreshButton');
+  refresh.classList.toggle('working', busy);
+  refresh.disabled = busy;
+  refresh.lastElementChild.textContent = busy ? `Refreshing ${Math.min(done + 1, total)} of ${total}` : 'Refresh ranks';
+  $('ranksAge').textContent = busy ? '' : ranksAge();
+}
+
 export function startHeader({ onAdd, onSettings }) {
-  $('search').prepend(icon('search'));
+  $('searchButton').append(icon('search'));
+  $('searchButton').addEventListener('click', () => openSearch());
+  // Left empty, it folds back into its icon
+  $('searchInput').addEventListener('blur', () => { if (!$('searchInput').value) $('search').classList.remove('open'); });
+  $('refreshButton').prepend(icon('refresh'));
+  $('refreshButton').addEventListener('click', () => post('refreshRanks'));
+  $('resetButton').prepend(icon('power'));
+  $('resetButton').addEventListener('click', () => post('restart'));
+  setInterval(renderTools, 60000);
   $('searchClear').append(icon('close'));
   $('addButton').prepend(icon('plus'));
   $('settingsButton').prepend(icon('gear'));

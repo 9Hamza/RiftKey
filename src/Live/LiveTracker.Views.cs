@@ -8,7 +8,8 @@ namespace RiftKey
     {
         private const int SuggestionCount = 5;
         private const string Waiting = "waiting", Failed = "failed", Ready = "ready";
-        private const string NoAnswer = "Could not reach OP.GG. Trying again in a moment.";
+        private const string Counter = "counter", Blind = "blind";
+        private const string NoAnswer = "Could not reach the stats sites. Trying again in a moment.";
 
         // ---- Champion select ----
 
@@ -21,34 +22,49 @@ namespace RiftKey
             var champions = AllChampions();
             if (champions.Found != Found.Yes) return Pending("draft", champions.Found);
             var all = champions.Value;
-            var standings = Standings(all);
+            if (!TryTier(out var tier)) return Simple("draft", Waiting);
+            var standings = Standings(all, tier);
             if (standings.Found != Found.Yes) return Pending("draft", standings.Found);
+            var book = standings.Value;
 
             var role = _role ?? draft.Role;
-            var lanes = Draft.GuessRoles(draft.Enemies, standings.Value);
+            var lanes = Draft.GuessRoles(draft.Enemies, book.Roles);
             var opponent = all.Find(FindOpponent(draft, lanes, role));
             var locked = all.Find(draft.Locked);
-            var mine = ProfileOf(_me);
-            var lane = AskLane(opponent, locked, role, standings.Value, all);
+            var mode = locked != null ? Counter : _mode ?? (opponent == null ? Blind : Counter);
+            var isBlind = mode == Blind;
+            var pool = Pool(_me);
+            var lane = AskLane(opponent, locked, isBlind, role, book, all);
 
             return new
             {
-                type = "live", phase = "draft", state = Ready, role,
+                type = "live", phase = "draft", state = Ready, role, mode,
                 opponent = Face(all, opponent),
                 enemies = draft.Enemies.Select(e => new
                 {
                     face = Face(all, all.Find(e.Champion)), role = lanes.TryGetValue(e.Champion, out var r) ? r : null
                 }).Where(e => e.face != null).OrderBy(e => System.Array.IndexOf(Roles.All, e.role)).ToList(),
-                lane = opponent == null || role == null ? null : lane.Found == Found.Waiting ? Waiting : lane.Found == Found.Yes ? Ready : Failed,
-                locked = locked == null ? null : LockedView(all, locked, opponent, lane),
-                picks = role == null || locked != null || lane.Found == Found.Waiting ? new List<object>()
-                    : PickAdvisor.Suggest(draft, role, opponent, lane.Value, _pickable, standings.Value, all, mine.Value, SuggestionCount)
-                        .Select(p => PickView(all, p, opponent, role)).ToList()
+                lane = (locked == null && isBlind) || opponent == null || role == null ? null
+                    : lane.Found == Found.Waiting ? Waiting : lane.Found == Found.Yes ? Ready : Failed,
+                locked = locked == null ? null : LockedView(all, locked, opponent, role, book.Rank, lane),
+                picks = role == null || locked != null || lane.Found == Found.Waiting || pool.Found == Found.Waiting ? new List<object>()
+                    : PickAdvisor.Suggest(draft, role, opponent, lane.Value?.Against, _pickable, book.Roles, all, pool.Value, SuggestionCount, isBlind)
+                        .Select(p => PickView(all, p, isBlind ? null : opponent, role, book.Rank)).ToList(),
+                isChoosing = role != null && locked == null && (lane.Found == Found.Waiting || pool.Found == Found.Waiting),
+                hasPool = pool.Value != null && pool.Value.Count > 0,
+                stats = StatsView(book.Rank, new[] { book.Source }.Concat(lane.Value?.Sources ?? new List<string>()),
+                    (book.IsStale ? new[] { book.Source } : new string[0]).Concat(lane.Value?.Stale ?? new List<string>()))
             };
         }
 
         private static object Pending(string phase, Found found) =>
             found == Found.Waiting ? Simple(phase, Waiting) : Simple(phase, Failed, NoAnswer);
+
+        /// <summary>Which ranks the numbers are for, where they come from, and which of those sites only gave what was saved earlier.</summary>
+        private static object StatsView(string rank, IEnumerable<string> sources, IEnumerable<string> stale) => new
+        {
+            rank = rank == null ? null : StatRanks.Label(rank), sources = sources.Where(s => !string.IsNullOrEmpty(s)).Distinct().ToList(), stale = stale.Distinct().ToList()
+        };
 
         private int FindOpponent(Draft draft, Dictionary<int, string> lanes, string role)
         {
@@ -57,31 +73,52 @@ namespace RiftKey
         }
 
         /// <summary>
-        /// Before locking in: the opponent's record against everyone, which is what picks are compared by.
-        /// After: this player's own champion, whose answer comes with a tip about the opponent.
+        /// Before locking in: the opponent against everyone, which is what counter picks are compared by. Blind picks need no such table.
+        /// After: this player's own champion against everyone.
         /// </summary>
-        private Answer<Matchup> AskLane(Champion opponent, Champion locked, string role, Dictionary<string, List<Standing>> standings, Champions all)
+        private Answer<LaneTable> AskLane(Champion opponent, Champion locked, bool isBlind, string role, StandingsBook book, Champions all)
         {
-            if (opponent == null || role == null) return new Answer<Matchup> { Found = Found.No };
-            if (locked != null) return Lane(locked, opponent, role);
-            // The question needs a second champion, though the answer covers all of them
-            var other = standings[role].Select(s => s.Champion).FirstOrDefault(id => id != opponent.Id);
-            return other == 0 ? new Answer<Matchup> { Found = Found.No } : Lane(opponent, all.Find(other), role);
+            var none = new Answer<LaneTable> { Found = Found.No };
+            if (role == null) return none;
+            if (locked != null) return opponent == null ? none : Lane(locked, opponent, role, book.Rank);
+            if (opponent == null || isBlind) return none;
+            // One site's question needs a second champion, though its answer covers all of them
+            var other = all.Find(book.Roles[role].Select(s => s.Champion).FirstOrDefault(id => id != opponent.Id));
+            return Lane(opponent, other, role, book.Rank);
         }
 
-        private static object LockedView(Champions all, Champion champion, Champion opponent, Answer<Matchup> lane)
+        private object LockedView(Champions all, Champion champion, Champion opponent, string role, string rank, Answer<LaneTable> lane)
         {
             Record record = null;
             if (opponent != null) lane.Value?.Against.TryGetValue(opponent.Id, out record);
-            var m = lane.Value;
+            var guide = role == null ? new Answer<Matchup> { Found = Found.No } : Guide(all, champion, opponent, role, rank);
+            var m = guide.Value;
             return new
             {
-                face = Face(all, champion), against = RecordView(record), verdict = Verdict(record), tip = m?.Tip,
+                face = Face(all, champion), against = RecordView(record), verdict = Verdict(record),
+                tip = string.IsNullOrEmpty(m?.Tip) ? null : m.Tip,
                 early = opponent == null ? null : Edge(m?.LaneWinner, champion, opponent),
                 duel = opponent == null ? null : Edge(m?.DuelWinner, champion, opponent),
-                setup = m == null ? null : new { runes = m.Runes, spells = m.Spells, start = m.Start, boots = m.Boots, skills = m.Skills }
+                setup = SetupView(m?.Setup), setupState = guide.Found == Found.Waiting ? Waiting : guide.Found == Found.Failed ? Failed : Ready
             };
         }
+
+        private static object Pic(Named n) => n == null ? null : new { name = n.Name, icon = n.Icon, key = n.Key, count = n.Count };
+
+        private static List<object> Pics(IEnumerable<Named> all) => all.Select(Pic).ToList();
+
+        /// <summary>Runes, spells, items and skills laid out the way League shows them.</summary>
+        private static object SetupView(Setup s) => s == null ? null : new
+        {
+            source = s.Source,
+            runes = s.Keystone == null || s.PrimaryTree == null ? null : new
+            {
+                primary = new { tree = Pic(s.PrimaryTree), keystone = Pic(s.Keystone), runes = Pics(s.Primary) },
+                secondary = s.SecondaryTree == null ? null : new { tree = Pic(s.SecondaryTree), runes = Pics(s.Secondary) },
+                shards = Pics(s.Shards)
+            },
+            spells = Pics(s.Spells), start = Pics(s.Start), core = Pics(s.Core), boots = Pic(s.Boots), skills = Pics(s.Skills)
+        };
 
         /// <summary>One word for a matchup. Small samples are pulled towards even first.</summary>
         private static string Verdict(Record record)
@@ -94,13 +131,14 @@ namespace RiftKey
 
         /// <summary>Who OP.GG says is ahead, seen from this champion's side. Null when it did not say.</summary>
         private static string Edge(string winner, Champion champion, Champion opponent) =>
-            winner == champion.Name ? "ahead" : winner == opponent.Name ? "behind" : winner == "EVEN" ? "even" : null;
+            string.IsNullOrEmpty(winner) ? null : winner == champion.Name ? "ahead" : winner == opponent.Name ? "behind" : winner == "EVEN" ? "even" : null;
 
-        private object PickView(Champions all, Suggestion p, Champion opponent, string role) => new
+        private object PickView(Champions all, Suggestion p, Champion opponent, string role, string rank) => new
         {
             face = Face(all, p.Champion), tier = p.Standing.Tier, verdict = Verdict(p.Lane),
-            early = opponent == null ? null : Edge(Lane(p.Champion, opponent, role).Value?.LaneWinner, p.Champion, opponent),
+            early = opponent == null ? null : Edge(Guide(all, p.Champion, opponent, role, rank).Value?.LaneWinner, p.Champion, opponent),
             lane = RecordView(p.Lane), overall = new { games = p.Standing.Games, percent = Percent(p.Standing.WinRate) },
+            hardest = p.Hardest == null ? null : new { name = p.Hardest.Name, games = p.HardestRecord.Games, percent = Percent(p.HardestRecord.WinRate) },
             mine = RecordView(p.Mine), reasons = p.Reasons
         };
 
@@ -119,6 +157,11 @@ namespace RiftKey
             var me = players.FirstOrDefault(p => p.Is(active.Text("riotId")));
             var opponent = me?.Role == null ? null : players.FirstOrDefault(p => p.Team != me.Team && p.Role == me.Role);
             var myTeam = me?.Team ?? "ORDER";
+            // The lane waits until the account's rank is known, so it is not asked for twice
+            var hasLane = me?.Champion != null && opponent?.Champion != null && TryTier(out _);
+            TryTier(out var tier);
+            var rank = StatRanks.Ladder(tier)[0];
+            var table = hasLane ? Lane(me.Champion, opponent.Champion, me.Role, rank) : new Answer<LaneTable> { Found = Found.No };
             return new
             {
                 type = "live", phase = "game", state = Ready,
@@ -127,14 +170,10 @@ namespace RiftKey
                     name = me == null ? (t.Key == "ORDER" ? "Blue team" : "Red team") : t.Key == myTeam ? "Your team" : "Enemy team",
                     players = t.OrderBy(p => p.RoleOrder).Select(p => PlayerView(all, p, p == me, p == opponent)).ToList()
                 }).ToList(),
-                opponent = Face(all, opponent?.Champion), lane = GameLane(all, me, opponent)
+                opponent = Face(all, opponent?.Champion),
+                lane = hasLane ? LockedView(all, me.Champion, opponent.Champion, me.Role, rank, table) : null,
+                stats = StatsView(hasLane ? rank : null, new[] { "OP.GG" }.Concat(table.Value?.Sources ?? new List<string>()), table.Value?.Stale ?? new List<string>())
             };
-        }
-
-        private object GameLane(Champions all, GamePlayer me, GamePlayer opponent)
-        {
-            if (me?.Champion == null || opponent?.Champion == null) return null;
-            return LockedView(all, me.Champion, opponent.Champion, Lane(me.Champion, opponent.Champion, me.Role));
         }
 
         private object PlayerView(Champions all, GamePlayer p, bool isMe, bool isOpponent)

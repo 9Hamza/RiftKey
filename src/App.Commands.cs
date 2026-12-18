@@ -13,7 +13,8 @@ namespace RiftKey
         private const int TextMax = 256;
 
         // The only requests that make sense while a sign in is running
-        private static readonly HashSet<string> AllowedWhileBusy = new HashSet<string> { "ready", "painted", "cancel", "answer", "liveOpen" };
+        private static readonly HashSet<string> AllowedWhileBusy = new HashSet<string> { "ready", "painted", "cancel", "answer", "liveOpen", "windowMove", "windowSize", "windowMax", "backdrop" };
+        // refreshRanks is not among them: nothing else should talk to the internet while a sign in types
 
         private readonly Dictionary<string, Func<Dictionary<string, object>, Task>> _commands;
 
@@ -26,16 +27,22 @@ namespace RiftKey
                 ["signOut"] = _ => _flow.SignOutAsync(),
                 ["restart"] = _ => _flow.RestartAsync(),
                 ["moveHome"] = _ => MoveHome(),
-                ["liveOpen"] = m => _live.SetOpenAsync(m.Flag("on"))
+                ["liveOpen"] = m => _live.SetOpenAsync(m.Flag("on")),
+                ["refreshRanks"] = _ => RefreshRanks()
             };
             void Add(string name, Action<Dictionary<string, object>> run) =>
                 map[name] = m => { run(m); return Task.CompletedTask; };
 
             Add("ready", _ => Push());
+            Add("windowMove", _ => Window.StartMoveOrSize(0));
+            Add("windowSize", m => Window.StartMoveOrSize(m.Text("edge") == "left" ? Native.HitTopLeft : Native.HitTop));
+            Add("windowMax", _ => Window.ToggleMaximize());
+            Add("backdrop", m => Window.SetBackdrop(m.Flag("dim") ? System.Drawing.Color.FromArgb(3, 3, 3) : System.Drawing.Color.FromArgb(10, 10, 10)));
             Add("cancel", _ => _flow.Cancel());
             Add("answer", Answer);
             Add("liveRole", m => _live.ChooseRole(m.Text("role")));
             Add("liveOpponent", m => _live.ChooseOpponent(m.Whole("champion")));
+            Add("liveMode", m => _live.ChooseMode(m.Text("mode")));
             Add("getPassword", SendPassword);
             Add("saveAccount", SaveAccount);
             Add("removeAccount", RemoveAccount);
@@ -74,6 +81,7 @@ namespace RiftKey
             _syncTimer.Start();
             _liveTimer.Start();
             await Sync();
+            var filling = FillInRanks();
             await Task.Delay(ShortcutQuestionMs);
             if (_store.Welcomed && !_flow.IsBusy) await AskAboutDesktop();
         }
@@ -189,6 +197,7 @@ namespace RiftKey
             {
                 case "autoPlay": _store.AutoPlay = on; break;
                 case "closeAfterSignIn": _store.CloseAfterSignIn = on; break;
+                case "startWithWindows": _autoStart.Set(on); Push(); return;
                 default: return;
             }
             SaveAndPush();
@@ -227,6 +236,8 @@ namespace RiftKey
         private void Reset()
         {
             _store.Reset();
+            _rankBook.Clear();
+            _siteCache.Clear();
             _store.RiotClientPath = RiotClient.FindExe();
             _log.Write("Reset everything");
             Push();

@@ -10,3 +10,8 @@ riftkey.log
 window.txt
 home.txt
 *.lnk
+
+# Saved ranks, settings and site answers (these live in AppData, listed here in case of a copy)
+ranks.json
+prefs.json
+sites/

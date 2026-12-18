@@ -4,7 +4,7 @@
 .layer:not(.on) { pointer-events: none; }
 
 .view { left: var(--side); display: flex; flex-direction: column; background: var(--ink); }
-.view > h1 { flex: none; font-size: 26.7px; line-height: 40px; padding: 22px var(--edge-space) 18px; }
+.view > h1 { flex: none; font-size: 26.7px; line-height: 40px; padding: 34px var(--edge-space) 18px; }
 .view > .scroll { position: relative; flex: 1; min-height: 0; margin-bottom: 44px; padding: 0 calc(var(--edge-space) - 12px) 0 var(--edge-space); }
 .icon { width: 34px; height: 34px; border-radius: var(--corner); display: grid; place-items: center; color: var(--icon); transition: background-color .14s, color .14s; flex: none; }
 .icon:hover { background: rgba(255, 255, 255, .08); color: #fff; }

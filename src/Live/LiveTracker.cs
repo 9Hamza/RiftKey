@@ -18,6 +18,7 @@ namespace RiftKey
         private readonly IStats _stats;
         private readonly Action<object> _post;
         private readonly Lookups _lookups;
+        private readonly Func<Person, string> _tierOf;
 
         // What League said last
         private string _phase = "";
@@ -26,7 +27,7 @@ namespace RiftKey
         private Person _me;
 
         // What the player changed by hand, for this champion select only
-        private string _role;
+        private string _role, _mode;
         private int _opponent;
 
         private const int SilentPollsAllowed = 3;
@@ -34,8 +35,10 @@ namespace RiftKey
         private bool _isOpen, _isPolling;
         private string _shown;
 
-        public LiveTracker(ILeagueClient league, IStats stats, Log log, Action<object> post)
+        /// <summary><paramref name="tierOf"/> gives the rank RiftKey already knows for an account, or null.</summary>
+        public LiveTracker(ILeagueClient league, IStats stats, Log log, Action<object> post, Func<Person, string> tierOf = null)
         {
+            _tierOf = tierOf;
             _league = league;
             _stats = stats;
             _post = post;
@@ -71,6 +74,14 @@ namespace RiftKey
         public void ChooseOpponent(int champion)
         {
             _opponent = champion;
+            Show();
+        }
+
+        /// <summary>Counter picks or blind picks. Until the player chooses, it follows whether the lane opponent has shown.</summary>
+        public void ChooseMode(string mode)
+        {
+            if (mode != Counter && mode != Blind) return;
+            _mode = mode;
             Show();
         }
 
@@ -113,7 +124,7 @@ namespace RiftKey
             _draft = _game = null;
             _pickable = null;
             _me = null; // another account may sign in between games
-            _role = null;
+            _role = _mode = null;
             _opponent = 0;
         }
 
@@ -148,11 +159,33 @@ namespace RiftKey
 
         private Answer<Champions> AllChampions() => _lookups.Get("champions", ListsKeep, _stats.GetChampionsAsync);
 
-        private Answer<Dictionary<string, List<Standing>>> Standings(Champions all) =>
-            _lookups.Get("standings", ListsKeep, () => _stats.GetStandingsAsync(all));
+        private Answer<StandingsBook> Standings(Champions all, string tier) =>
+            _lookups.Get("standings " + tier.ToLowerInvariant(), ListsKeep, () => _stats.GetStandingsAsync(all, tier));
 
-        private Answer<Matchup> Lane(Champion champion, Champion opponent, string role) =>
-            _lookups.Get($"matchup {champion.Id} {opponent.Id} {role}", ListsKeep, () => _stats.GetMatchupAsync(champion, opponent, role));
+        /// <summary>The champion against everyone in its lane.</summary>
+        private Answer<LaneTable> Lane(Champion champion, Champion other, string role, string rank) =>
+            _lookups.Get($"lane {champion.Id} {other?.Id} {role} {rank}", ListsKeep, () => _stats.GetLaneAsync(champion, other, role, rank));
+
+        /// <summary>The champion against one opponent, or with no opponent just what to bring.</summary>
+        private Answer<Matchup> Guide(Champions all, Champion champion, Champion opponent, string role, string rank) =>
+            _lookups.Get($"guide {champion.Id} {opponent?.Id} {role} {rank}", ListsKeep, () => _stats.GetMatchupAsync(champion, opponent, role, rank, all.Version));
+
+        private Answer<Dictionary<int, Record>> Pool(Person person) =>
+            person == null || !person.IsKnown ? new Answer<Dictionary<int, Record>> { Found = Found.No }
+                : _lookups.Get("pool " + person.Key, ProfileKeep, () => _stats.GetPoolAsync(person));
+
+        /// <summary>
+        /// The rank of the account that is playing: the one on its RiftKey card when there is one, else what OP.GG says.
+        /// False while that is still being looked up. An empty tier means unranked or unknown.
+        /// </summary>
+        private bool TryTier(out string tier)
+        {
+            tier = _tierOf?.Invoke(_me);
+            if (!string.IsNullOrEmpty(tier)) return true;
+            var profile = ProfileOf(_me);
+            tier = profile.Value?.Tier ?? "";
+            return profile.Found != Found.Waiting;
+        }
 
         private Answer<Profile> ProfileOf(Person person) =>
             person == null || !person.IsKnown ? new Answer<Profile> { Found = Found.No }

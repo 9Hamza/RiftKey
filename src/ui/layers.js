@@ -1,5 +1,5 @@
 // The stack of things shown over the list: views, sheets, menus, plus tooltips.
-import { $, el, button, icon } from './core.js';
+import { $, el, button, icon, post } from './core.js';
 
 const FADE_OUT_MS = 140;
 const stack = [];
@@ -7,10 +7,19 @@ const stack = [];
 export const topLayer = () => stack[stack.length - 1];
 export const hasLayer = () => stack.length > 0;
 
+// The window's own three buttons sit outside the page, so they are told when a sheet darkens what is behind them
+let dimmed = false;
+function tellBackdrop() {
+  const dim = stack.some(layer => layer.node.classList.contains('dim'));
+  if (dim !== dimmed) post('backdrop', { dim });
+  dimmed = dim;
+}
+
 function open(layer) {
   hideTip();
   layer.returnFocus = document.activeElement;
   stack.push(layer);
+  tellBackdrop();
   $('layers').append(layer.node);
   // Two frames: one to draw it invisible, one to start the fade
   requestAnimationFrame(() => requestAnimationFrame(() => layer.node.classList.add('on')));
@@ -21,6 +30,7 @@ export function close(layer = topLayer()) {
   const at = stack.indexOf(layer);
   if (at < 0) return;
   stack.splice(at, 1);
+  tellBackdrop();
   layer.node.classList.remove('on');
   layer.onClose?.();
   // The list itself is not walked with the keyboard, so nothing on it should keep a focus ring

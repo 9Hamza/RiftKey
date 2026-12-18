@@ -81,7 +81,8 @@ export function openAccountPage(account, folderId = '') {
   passwordField.append(show);
   const card = el('div', 'sheet form', el('h2', '', isNew ? 'Add account' : 'Edit account'), trash,
     el('div', 'fields', labelField, field('Riot username', username), passwordField, field('Server', server), field('Folder', folder, 'folder-field')),
-    el('p', 'note', 'Your password is encrypted so only your Windows user on this PC can read it.'), error,
+    el('p', 'note', 'Your password is encrypted so only your Windows user on this PC can read it.'),
+    el('p', 'note', isNew ? 'Ranks show up after you sign in to this account once. That is when RiftKey learns its Riot ID.' : account.riotId ? '' : 'Sign in to this account once to load its rank.'), error,
     sheetButtons('Cancel', () => close(page), button('pill main primary', isNew ? 'Save account' : 'Save', save)));
   const page = openSheet(card, {
     onEnter: save, onCancel: () => close(page), keepOnMiss: true,

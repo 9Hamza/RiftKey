@@ -1,6 +1,6 @@
 // Shared by every part of the page: the state C# sends, messages back to it, and small drawing helpers.
 
-export let state = { accounts: [], folders: [], filter: 'all', busy: null, welcomed: true };
+export let state = { accounts: [], folders: [], filter: 'all', busy: null, welcomed: true, ranks: { busy: false, done: 0, total: 0 } };
 export const setState = next => { state = next; };
 
 export const post = (type, data = {}) => window.chrome.webview.postMessage({ type, ...data });
@@ -55,6 +55,9 @@ const ICONS = {
   close: [20, 'M6 6L14 14M14 6L6 14'],
   check: [20, 'M4.5 10.2L8.2 13.8L15.5 5.8'],
   arrow: [20, 'M4 10H16M11.5 5.5L16 10L11.5 14.5'],
+  refresh: [20, 'M16 10A6 6 0 1 1 14.2 5.8M16.2 3.4V6.6H13'],
+  power: [20, 'M10 3.2V9.6M6.3 5.5A6 6 0 1 0 13.7 5.5'],
+  info: [20, circle(10, 10, 6.8) + 'M10 9.2V13.6M10 6.4V6.6'],
   chevron: [12, 'M3 4.5L6 7.5L9 4.5'],
   dots: [20, dots([10], [4.5, 10, 15.5], 1.6)],
   grip: [10, dots([2.5, 7], [1, 5.5, 10], 1.1)]
@@ -94,6 +97,18 @@ export function lastUsed(iso) {
   if (days === 1) return 'Used yesterday';
   if (days < 30) return `Used ${days} days ago`;
   return `Used ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+}
+
+/** How long ago, in words. */
+export function ago(iso) {
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (Number.isNaN(minutes)) return '';
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
 export const SERVERS = [

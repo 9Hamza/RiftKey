@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <AssemblyName>RiftKey</AssemblyName>
     <RootNamespace>RiftKey</RootNamespace>
-    <Version>6.2.0</Version>
+    <Version>6.3.0</Version>
     <AssemblyTitle>RiftKey</AssemblyTitle>
     <Description>Sign in to your League of Legends accounts</Description>
     <LangVersion>latest</LangVersion>
@@ -32,6 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\assets\riftkey.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="..\assets\fonts\Inter-*.ttf" LogicalName="ui/%(Filename)%(Extension)" />
 
     <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll" LogicalName="lib/Microsoft.Web.WebView2.Core.dll" />

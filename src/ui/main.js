@@ -1,7 +1,7 @@
 // Starts the page and reacts to what C# sends.
 import { $, post, state, setState, setStatus } from './core.js';
 import { ask, close, closeAll, hasLayer, topLayer, startTips, hideTip } from './layers.js';
-import { startHeader, onHeaderChange, renderTabs, openSearch, closeSearch, isSearching, searchText, selectedFolder } from './header.js';
+import { startHeader, onHeaderChange, renderTabs, renderTools, openSearch, closeSearch, isSearching, searchText, selectedFolder } from './header.js';
 import { startList, renderList, refreshSpot, matches, scrollTo } from './list.js';
 import { startDrag, isDragging, cancelDrag } from './drag.js';
 import { openAccountPage, receivePassword } from './account-page.js';
@@ -23,6 +23,7 @@ function render() {
   if (state.welcomed) hideWelcome();
   else { closeAll(); showWelcome(); }
   renderTabs();
+  renderTools();
   renderList({ still: first });
   refreshSettings();
   renderBusy();
@@ -52,6 +53,7 @@ const receive = {
     requestAnimationFrame(() => requestAnimationFrame(() => post('painted')));
   },
   status: ({ text }) => setStatus(text),
+  window: ({ maximized }) => { if (maximized) document.body.dataset.max = ''; else delete document.body.dataset.max; },
   password: receivePassword,
   live: receiveLive,
   async ask(message) { post('answer', { id: message.id, ok: await ask(message) }); }
@@ -103,6 +105,16 @@ document.addEventListener('focusin', event => {
     layer.node.querySelector('input, button')?.focus();
   }
 });
+
+// The top edge resizes the window, as a title bar's would
+$('sizebar').addEventListener('pointerdown', event => {
+  if (event.button === 0) post('windowSize', { edge: event.target === $('sizebar') ? 'top' : 'left' });
+});
+// Only on an older WebView2, which cannot treat the strip as a title bar by itself
+const TITLE_STRIP = 36;
+const onStrip = event => !state.nativeDrag && event.button === 0 && event.clientY < TITLE_STRIP && !event.target.closest('button, input, .card, .folder, .sheet, .menu');
+document.addEventListener('pointerdown', event => { if (onStrip(event)) post('windowMove'); });
+document.addEventListener('dblclick', event => { if (onStrip(event)) post('windowMax'); });
 
 document.addEventListener('contextmenu', event => event.preventDefault());
 document.addEventListener('dragstart', event => event.preventDefault());

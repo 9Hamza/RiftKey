@@ -32,7 +32,7 @@ namespace RiftKey
         public string RiotClientPath, Active;
         public string Filter = "all";
         public bool Welcomed, DesktopAsked, RenameAsked;
-        public bool CloseAfterSignIn = true, AutoPlay = true;
+        public bool CloseAfterSignIn, AutoPlay = true;
         public List<Folder> Folders = new List<Folder>();
         public List<Account> Accounts = new List<Account>();
 
@@ -67,7 +67,7 @@ namespace RiftKey
             RiotClientPath = NullIfEmpty(j.Text("riotClientPath"));
             Active = NullIfEmpty(j.Text("active"));
             Welcomed = j.Flag("welcomed");
-            CloseAfterSignIn = j.Flag("closeAfterSignIn", true);
+            CloseAfterSignIn = j.Flag("closeAfterSignIn");
             AutoPlay = j.Flag("autoPlay", true);
             DesktopAsked = j.Flag("desktopAsked");
             RenameAsked = j.Flag("renameAsked");
@@ -119,7 +119,8 @@ namespace RiftKey
             RiotClientPath = Active = null;
             Filter = "all";
             Welcomed = DesktopAsked = RenameAsked = false;
-            CloseAfterSignIn = AutoPlay = true;
+            CloseAfterSignIn = false;
+            AutoPlay = true;
             Folders = new List<Folder>();
             Accounts = new List<Account>();
         }

@@ -33,7 +33,7 @@ namespace RiftKey
         public bool IsStale(string link)
         {
             if (!Exists(link)) return false;
-            try { return !AppPaths.Same(TargetOf(link), _paths.InstalledExe); }
+            try { return !PointsAtApp(link); }
             // Windows Script Host can be switched off, and the window must still open then
             catch (Exception ex) when (ex is COMException || ex is ArgumentException || ex is InvalidOperationException || ex is NotSupportedException || ex is RuntimeBinderException)
             {
@@ -56,15 +56,22 @@ namespace RiftKey
             shortcut.WorkingDirectory = _paths.Home;
             shortcut.WindowStyle = 1;
             shortcut.Description = "Sign in to your League of Legends accounts";
-            shortcut.IconLocation = (LeagueIconFile() ?? _paths.InstalledExe) + ",0";
+            shortcut.IconLocation = _paths.InstalledExe + ",0";
             shortcut.Save();
             _log.Write($"Shortcut created at {link}");
         }
 
-        private static string TargetOf(string link)
+        /// <summary>Opens the app where it lives now, and shows the app's own icon, not one borrowed from League.</summary>
+        private bool PointsAtApp(string link)
         {
             object shell = Shell();
-            try { return (string)((dynamic)shell).CreateShortcut(link).TargetPath; }
+            try
+            {
+                var shortcut = ((dynamic)shell).CreateShortcut(link);
+                var icon = ((string)shortcut.IconLocation ?? "").Split(',')[0].Trim();
+                return AppPaths.Same((string)shortcut.TargetPath, _paths.InstalledExe)
+                       && (icon.Length == 0 || AppPaths.Same(icon, _paths.InstalledExe));
+            }
             finally { Marshal.ReleaseComObject(shell); }
         }
 
@@ -84,18 +91,6 @@ namespace RiftKey
                 if (IsStale(StartMenu)) Create(StartMenu);
             }
             catch (Exception ex) { _log.Error("Start menu shortcut", ex); } // a shortcut must not stop the app opening
-        }
-
-        public string LeagueIconFile()
-        {
-            var riot = _store.RiotClientPath;
-            var root = string.IsNullOrEmpty(riot) ? null : Path.GetDirectoryName(Path.GetDirectoryName(riot));
-            return new[]
-            {
-                root == null ? null : Path.Combine(root, "League of Legends", "LeagueClient.exe"),
-                riot,
-                @"C:\Riot Games\League of Legends\LeagueClient.exe"
-            }.FirstOrDefault(f => !string.IsNullOrEmpty(f) && File.Exists(f));
         }
     }
 }

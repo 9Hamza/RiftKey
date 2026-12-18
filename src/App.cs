@@ -27,11 +27,18 @@ namespace RiftKey
         private readonly Dictionary<string, TaskCompletionSource<bool>> _questions = new Dictionary<string, TaskCompletionSource<bool>>();
         private Dictionary<string, object> _busy;
         private bool _syncing;
+        private readonly Prefs _prefs;
+        private readonly IAutoStart _autoStart;
+        private readonly Tray _tray;
+        private readonly System.Threading.EventWaitHandle _showSignal;
+        private System.Threading.RegisteredWaitHandle _showWait;
 
         public MainForm Window { get; }
 
-        public App(AppPaths paths, Log log, string self)
+        public App(AppPaths paths, Log log, string self, System.Threading.EventWaitHandle showSignal)
         {
+            _showSignal = showSignal;
+            _prefs = new Prefs(paths);
             _paths = paths;
             _log = log;
             _self = self;
@@ -39,36 +46,79 @@ namespace RiftKey
 #if SANDBOX
             _riot = new PretendRiotClient();
             _shortcuts = new Shortcuts(paths, _store, log, paths.Local, paths.Home);
+            _autoStart = new PretendAutoStart(paths);
 #else
             _riot = new RiotClient(log);
             _shortcuts = new Shortcuts(paths, _store, log,
                 Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+            var run = new RegistryAutoStart(paths);
+            try { run.Refresh(); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is IOException) { log.Error("Start with Windows", ex); }
+            _autoStart = run;
 #endif
             if (!File.Exists(_store.RiotClientPath)) _store.RiotClientPath = RiotClient.FindExe() ?? _store.RiotClientPath;
             _flow = new SignInFlow(_riot, this, new SystemClock(), _store, log);
             _commands = BuildCommands();
 
-            Window = new MainForm(paths) { Icon = FindIcon() };
+            MoveToTrayMeaning();
+            Window = new MainForm(paths);
             Window.MessageReceived += async message => await Handle(message);
-            Window.Load += async (_, __) => await Start();
+            Window.HiddenToTray += HintAboutTray;
+            _tray = new Tray(AppIcon.Small());
+            _tray.OpenAsked += Window.ShowFromTray;
+            _tray.QuitAsked += Window.Quit;
             _syncTimer.Tick += async (_, __) => await Sync();
             BuildLive();
+            BuildRanks();
+        }
+
+        /// <summary>Runs until Quit. Hidden means the window stays in the tray until it is asked for.</summary>
+        public void Run(bool hidden)
+        {
+            var context = new ApplicationContext();
+            Window.FormClosed += (_, __) => context.ExitThread();
+            var handle = Window.Handle; // exists before the window shows, so a tray start can load the page too
+            _showWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(_showSignal,
+                (_, __) => { try { Window.BeginInvoke((Action)Window.ShowFromTray); } catch (InvalidOperationException) { } }, null, -1, false);
+            if (!hidden) Window.Show();
+            Window.BeginInvoke((Action)(async () => await Start()));
+            Application.Run(context);
+        }
+
+        /// <summary>
+        /// "Close RiftKey when done" used to quit and was on by default. It now hides to the tray and is off
+        /// by default, so the old default is cleared once.
+        /// </summary>
+        private void MoveToTrayMeaning()
+        {
+            const string key = "trayMeaning";
+            if (_prefs.Has(key)) return;
+            _prefs.Mark(key);
+            if (!_store.CloseAfterSignIn) return;
+            _store.CloseAfterSignIn = false;
+            try { _store.Save(); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { _log.Error("Could not save", ex); }
+        }
+
+        private void HintAboutTray()
+        {
+            const string key = "trayHint";
+            if (_prefs.Has(key)) return;
+            _prefs.Mark(key);
+            _tray.Say("RiftKey is still running", "It lives here next to the clock. Right click the icon and choose Quit to close it.");
         }
 
         public void Dispose()
         {
+            _showWait?.Unregister(null);
+            _tray.Dispose();
             _syncTimer.Dispose();
             _liveTimer.Dispose();
+            _rankSites.Dispose();
             _stats.Dispose();
+            _web.Dispose();
             Window.Dispose();
-        }
-
-        private Icon FindIcon()
-        {
-            var file = _shortcuts.LeagueIconFile() ?? _self;
-            try { return Icon.ExtractAssociatedIcon(file); }
-            catch (Exception ex) when (ex is ArgumentException || ex is IOException) { return null; }
         }
 
         private async Task Start()
@@ -83,13 +133,13 @@ namespace RiftKey
                 _log.Write("WebView2 runtime is missing");
                 if (MessageBox.Show("RiftKey needs Microsoft's free WebView2 Runtime, which is missing on this PC. Open its download page?",
                         "RiftKey", MessageBoxButtons.YesNo) == DialogResult.Yes) Process.Start(RuntimePage);
-                Window.Close();
+                Window.Quit();
             }
             catch (Exception ex)
             {
                 _log.Error("Could not open the window", ex);
                 MessageBox.Show($"RiftKey could not open: {ex.Message}", "RiftKey");
-                Window.Close();
+                Window.Quit();
             }
         }
 
@@ -104,18 +154,21 @@ namespace RiftKey
             ["filter"] = _store.Filter,
             ["autoPlay"] = _store.AutoPlay,
             ["closeAfterSignIn"] = _store.CloseAfterSignIn,
+            ["startWithWindows"] = _autoStart.IsOn,
+            ["nativeDrag"] = Window.NativeDrag,
             ["home"] = _paths.Home,
             ["riotFolder"] = File.Exists(_store.RiotClientPath) ? Path.GetDirectoryName(_store.RiotClientPath) : null,
             ["desktop"] = Shortcuts.Exists(_shortcuts.Desktop),
             ["desktopStale"] = _shortcuts.IsStale(_shortcuts.Desktop),
             ["startMenu"] = Shortcuts.Exists(_shortcuts.StartMenu),
             ["busy"] = _busy,
+            ["ranks"] = RankJob(),
             ["folders"] = _store.Folders.Select(f => new { id = f.Id, name = f.Name }).ToList(),
             // Never the password, encrypted or not
             ["accounts"] = _store.Accounts.Select(a => new
             {
                 id = a.Id, label = a.Label, username = a.Username, riotId = a.RiotId,
-                server = a.Server, folder = a.Folder, lastUsed = a.LastUsed
+                server = a.Server, folder = a.Folder, lastUsed = a.LastUsed, ranks = _rankBook.For(a)?.ForPage()
             }).ToList()
         });
 
@@ -130,7 +183,7 @@ namespace RiftKey
         /// <summary>Follows the Riot Client, so signing in or out there shows here too.</summary>
         private async Task Sync()
         {
-            if (_syncing || _flow.IsBusy || !_store.Welcomed || Window.WindowState == FormWindowState.Minimized) return;
+            if (_syncing || _flow.IsBusy || !_store.Welcomed || !Window.Visible || Window.WindowState == FormWindowState.Minimized) return;
             _syncing = true;
             try
             {
@@ -161,9 +214,10 @@ namespace RiftKey
             _busy = null;
             Push();
             Status(message);
+            var filling = FillInRanks(); // a first sign in is when an account's Riot ID becomes known
         }
 
-        void IFlowUi.CloseApp() => Window.Close();
+        void IFlowUi.CloseApp() => Window.HideToTray();
 
         public Task<bool> Confirm(string title, string message, string ok, bool danger, string cancel = "Cancel")
         {
@@ -204,7 +258,7 @@ namespace RiftKey
             if (Shortcuts.Exists(_shortcuts.Desktop))
             {
                 if (!_shortcuts.IsStale(_shortcuts.Desktop)) return;
-                if (await Confirm("Update your shortcut?", "Your desktop shortcut still opens the old RiftKey script. Point it to the new app?", "Update", false, "Leave it"))
+                if (await Confirm("Update your shortcut?", "Your desktop shortcut is out of date. Point it to this RiftKey, with its own icon?", "Update", false, "Leave it"))
                     CreateDesktop("Desktop shortcut updated.");
                 return;
             }

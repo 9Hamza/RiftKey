@@ -1,10 +1,10 @@
 // The list of folders and accounts, the spotlight and smooth scrolling.
-import { $, post, state, el, button, icon, nameOf, lastUsed, accountsIn, folderOf } from './core.js';
+import { $, post, state, el, button, icon, nameOf, lastUsed, accountsIn, folderOf, ago } from './core.js';
 import { hasLayer, topLayer } from './layers.js';
 import { accountMenu, folderMenu } from './actions.js';
 import { selectedFilter, searchText, NO_FOLDER } from './header.js';
 
-const CARD = 66, HEAD = 34, HEAD_SPACE = 14, HEAD_GAP = 4, MIN_CARD = 400, MIN_COLUMNS = 2;
+const CARD = 140, DROP = 66, HEAD = 34, HEAD_SPACE = 14, HEAD_GAP = 4, MIN_CARD = 400, MIN_COLUMNS = 2;
 export const GAP = 12;
 const folded = new Set();
 const nodes = new Map();
@@ -30,9 +30,9 @@ function sections() {
     list.push({ key: `head ${id}`, kind: 'head', folder: id, name, count: accounts.length, h: HEAD });
     if (folded.has(id)) continue;
     if (accounts.length) list.push(...accounts.map(card));
-    else list.push({ key: `drop ${id}`, kind: 'drop', folder: id, text: 'Empty. Drag accounts here.', h: CARD });
+    else list.push({ key: `drop ${id}`, kind: 'drop', folder: id, text: 'Empty. Drag accounts here.', h: DROP });
   }
-  if (dragging && !loose.length) list.push({ key: 'drop out', kind: 'drop', folder: '', text: 'Drop here to take it out of its folder', h: CARD });
+  if (dragging && !loose.length) list.push({ key: 'drop out', kind: 'drop', folder: '', text: 'Drop here to take it out of its folder', h: DROP });
   return list;
 }
 
@@ -80,22 +80,68 @@ function splitName(account) {
   return at < 0 ? [nameOf(account)] : [account.riotId.slice(0, at), el('small', '', account.riotId.slice(at))];
 }
 
+// ---- Ranks ----
+
+const EMBLEMS = 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-shared-components/global/default/';
+const NO_DIVISION = ['master', 'grandmaster', 'challenger'];
+const DIVISIONS = ['', 'I', 'II', 'III', 'IV'];
+const capital = text => text[0].toUpperCase() + text.slice(1);
+
+function emblem(tier) {
+  const img = el('img');
+  img.alt = '';
+  img.draggable = false;
+  img.addEventListener('error', () => { img.style.visibility = 'hidden'; });
+  img.src = `${EMBLEMS}${tier}.png`;
+  return img;
+}
+
+function queue(label, rank) {
+  if (!rank) return el('div', 'rank none', emblem('unranked'), el('div', '', el('em', '', label), el('b', '', 'Unranked'), el('small', '', 'No rank this season')));
+  const games = rank.wins + rank.losses;
+  const division = NO_DIVISION.includes(rank.tier) ? '' : ` ${DIVISIONS[rank.division] ?? ''}`;
+  const record = games ? `${games} games  ·  ${Math.round(100 * rank.wins / games)}% win rate` : 'No games yet';
+  return el('div', 'rank', emblem(rank.tier), el('div', '',
+    el('em', '', label), el('b', '', capital(rank.tier) + division, el('span', '', `${rank.points} LP`)), el('small', '', record)));
+}
+
+function ranksOf(account) {
+  if (!account.riotId) return el('div', 'ranks note', icon('info'), 'Sign in once to load its rank.');
+  const { ranks } = account;
+  if (!ranks) return el('div', 'ranks note', icon('info'), state.ranks.busy ? 'Loading its rank' : 'Rank not loaded yet. Press Refresh ranks.');
+  const node = el('div', 'ranks', queue('Solo/Duo', ranks.solo), queue('Flex', ranks.flex));
+  node.dataset.tip = `Updated ${ago(ranks.updatedAt)}${ranks.source ? `, from ${ranks.source}` : ''}`;
+  return node;
+}
+
+// ---- Signing in ----
+
+const GO_MS = 470, GO_RESET_MS = 1600;
+let going = false;
+
+/** Lets the press play out, then hands over to C#. */
+function signIn(node, id) {
+  if (going) return;
+  going = true;
+  node.classList.add('going');
+  setTimeout(() => post('signIn', { id }), GO_MS);
+  setTimeout(() => { going = false; node.classList.remove('going'); }, GO_RESET_MS);
+}
+
 function drawCard(row) {
   const { account } = row;
   const active = state.active === account.id;
   const info = [account.label && account.riotId, account.server, lastUsed(account.lastUsed)].filter(Boolean).join('  ·  ');
   const node = el('div', `row card${active ? ' active' : ''}`,
-    el('span', 'grip', icon('grip')), el('div', 'name', ...splitName(account)), el('div', 'info', info));
-  if (active) {
-    const tick = el('span', 'in', icon('check'));
-    tick.dataset.tip = 'Signed in';
-    node.append(tick);
-  } else node.append(button('go', icon('arrow'), () => post('signIn', { id: account.id }), 'Sign in'));
+    el('span', 'grip', icon('grip')), el('div', 'name', ...splitName(account)), el('div', 'info', info), ranksOf(account), el('i', 'fill'));
+  if (active) node.append(el('span', 'in', icon('check'), 'Signed in'));
+  else node.append(button('go', el('span', '', 'Sign in'), () => signIn(node, account.id)));
+  node.querySelector('.go')?.append(el('i'));
   const more = button('dots', icon('dots'), () => menuFrom(more, options => accountMenu(account.id, more.getBoundingClientRect(), options), node), 'More');
   node.append(more);
   node.dataset.id = account.id;
   node.addEventListener('dblclick', event => {
-    if (!active && !event.target.closest('button')) post('signIn', { id: account.id });
+    if (!active && !event.target.closest('button')) signIn(node, account.id);
   });
   node.addEventListener('contextmenu', event => menuAt(event, options => accountMenu(account.id, pointBox(event), options), node));
   return node;
@@ -132,7 +178,8 @@ function draw(row) {
 const at = (row, below = 0) => `translate(${row.x}px, ${row.y + below}px)`;
 
 const signatureOf = row => JSON.stringify([row.kind, row.account, row.name, row.count, row.text, row.account && state.active === row.key,
-  folded.has(row.folder) && row.kind === 'head', row.account && lastUsed(row.account.lastUsed)]);
+  folded.has(row.folder) && row.kind === 'head', row.account && lastUsed(row.account.lastUsed),
+  row.account && (row.account.ranks ? ago(row.account.ranks.updatedAt) : state.ranks.busy)]);
 
 /** Rows keep their elements, so they glide to new places. Set dragging to show the extra drop row. */
 export function renderList({ drag = dragging, still = false } = {}) {
@@ -191,12 +238,10 @@ function menuAt(event, show, cardNode) {
   show({ onClose: unpin });
 }
 
-// ---- Spotlight ----
+// ---- The card under the pointer ----
 
-const HOLD_MS = 160;
 let hot = null;
 let pinned = null;
-let holdTimer = 0;
 
 function unpin() {
   pinned = null;
@@ -210,29 +255,10 @@ function setHot(node) {
   hot?.classList.add('hot');
 }
 
+/** Marks it with its red name and edge. Nothing else on the page changes. */
 function aimSpot() {
-  const spot = $('spot');
   const blocked = dragging || state.busy || (hasLayer() && !(pinned && topLayer().isMenu));
-  const wanted = blocked ? null : pinned ?? hovered();
-  clearTimeout(holdTimer);
-  setHot(wanted);
-  if (!wanted) {
-    if (blocked) spot.classList.remove('on');
-    else holdTimer = setTimeout(() => spot.classList.remove('on'), HOLD_MS);
-    return;
-  }
-  const row = rows.find(r => r.key === wanted.dataset.id);
-  if (!row) return;
-  // Cut off where the list ends, so a card scrolled half away does not light up what is above it
-  const list = $('list');
-  const y = list.offsetTop + row.y - list.scrollTop;
-  const top = Math.max(y, list.offsetTop);
-  const bottom = Math.min(y + CARD, list.offsetTop + list.offsetHeight);
-  if (bottom <= top) { spot.classList.remove('on'); return; }
-  spot.style.transform = `translate(${list.offsetLeft + $('rows').offsetLeft + row.x}px, ${top}px)`;
-  spot.style.width = `${row.w}px`;
-  spot.style.height = `${bottom - top}px`;
-  spot.classList.add('on');
+  setHot(blocked ? null : pinned ?? hovered());
 }
 
 let pointer = { x: -1, y: -1 };

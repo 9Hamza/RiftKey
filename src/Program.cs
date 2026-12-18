@@ -18,12 +18,15 @@ namespace RiftKey
         private const string MutexName = @"Local\RiftKey.v1";
 #endif
 
+        private const string ShowName = MutexName + ".show";
+
         public static string Version => Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
         private static string Self => Assembly.GetExecutingAssembly().Location;
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
+            var startHidden = Array.IndexOf(args, RegistryAutoStart.TrayArgument) >= 0;
             AppDomain.CurrentDomain.AssemblyResolve += LoadEmbedded;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -31,8 +34,12 @@ namespace RiftKey
             string startInstead = null;
             using (var mutex = new Mutex(false, MutexName))
             {
-                if (!TryTake(mutex)) { ShowRunningCopy(); return; }
-                try { startInstead = Run(); }
+                if (!TryTake(mutex))
+                {
+                    if (!startHidden) ShowRunningCopy();
+                    return;
+                }
+                try { startInstead = Run(startHidden); }
                 catch (Exception ex)
                 {
                     MessageBox.Show($"RiftKey hit an error: {ex.Message}", "RiftKey", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -40,7 +47,7 @@ namespace RiftKey
                 finally { mutex.ReleaseMutex(); }
             }
             if (startInstead == null) return;
-            try { Process.Start(new ProcessStartInfo(startInstead) { UseShellExecute = false })?.Dispose(); }
+            try { Process.Start(new ProcessStartInfo(startInstead, startHidden ? RegistryAutoStart.TrayArgument : "") { UseShellExecute = false })?.Dispose(); }
             catch (Win32Exception ex)
             {
                 MessageBox.Show($"RiftKey could not start from {startInstead}: {ex.Message}", "RiftKey", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -60,7 +67,7 @@ namespace RiftKey
         }
 
         /// <summary>Returns the installed exe to start in place of this one, or null once the window has closed.</summary>
-        private static string Run()
+        private static string Run(bool startHidden)
         {
 #if SANDBOX
             var root = Environment.GetEnvironmentVariable("RIFTKEY_SANDBOX");
@@ -78,15 +85,16 @@ namespace RiftKey
             log.Write($"Starting version {Version}");
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (_, e) => log.Error("UI error", e.Exception);
-            Open(paths, log);
+            Open(paths, log, startHidden);
             return null;
         }
 
         // Kept apart so nothing here needs WebView2 before LoadEmbedded is listening
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Open(AppPaths paths, Log log)
+        private static void Open(AppPaths paths, Log log, bool startHidden)
         {
-            using (var app = new App(paths, log, Self)) Application.Run(app.Window);
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName))
+            using (var app = new App(paths, log, Self, show)) app.Run(startHidden);
         }
 
         /// <summary>The libraries live inside the exe, so there is only one file to keep.</summary>
@@ -111,6 +119,12 @@ namespace RiftKey
 
         private static void ShowRunningCopy()
         {
+            // A copy sitting in the tray has no window to find, so it listens for this instead
+            if (EventWaitHandle.TryOpenExisting(ShowName, out var show))
+            {
+                using (show) show.Set();
+                return;
+            }
             // By process too, since a File Explorer window on a folder called RiftKey has the same title
             var window = Native.FindWindow("RiftKey", id =>
             {

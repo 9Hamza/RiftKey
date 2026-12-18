@@ -44,8 +44,8 @@ namespace RiftKey.Tests
         private static Draft DraftWith(params int[] enemies) =>
             new Draft { Role = "mid", Enemies = enemies.Select(e => new Draft.Seat { Champion = e }).ToList() };
 
-        private static Matchup Wins(params (int Champion, int Games, int Wins)[] records) =>
-            new Matchup { Against = records.ToDictionary(r => r.Champion, r => new Record { Games = r.Games, Wins = r.Wins }) };
+        private static Dictionary<int, Record> Wins(params (int Champion, int Games, int Wins)[] records) =>
+            records.ToDictionary(r => r.Champion, r => new Record { Games = r.Games, Wins = r.Wins });
 
         private static List<int> Ids(IEnumerable<Suggestion> picks) => picks.Select(p => p.Champion.Id).ToList();
 
@@ -205,9 +205,81 @@ namespace RiftKey.Tests
         [Fact]
         public void My_own_record_helps()
         {
-            var mine = new Profile { Champions = { [Talon] = new Record { Games = 60, Wins = 42 } } };
-            int Place(Profile p) => Ids(PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, Standings(), All, p, 9)).IndexOf(Talon);
+            var mine = new Dictionary<int, Record> { [Talon] = new Record { Games = 60, Wins = 42 } };
+            int Place(Dictionary<int, Record> pool) => Ids(PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, Standings(), All, pool, 9)).IndexOf(Talon);
             Assert.True(Place(mine) < Place(null));
+            Assert.Equal(60, PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, Standings(), All, mine, 9).Single(p => p.Champion.Id == Talon).Mine.Games);
+        }
+
+        [Fact]
+        public void A_champion_tried_a_few_times_is_not_part_of_my_pool()
+        {
+            var tried = new Dictionary<int, Record> { [Talon] = new Record { Games = 3, Wins = 3 } };
+            Assert.Null(PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, Standings(), All, tried, 9).Single(p => p.Champion.Id == Talon).Mine);
+        }
+
+        // ---- Blind picks ----
+
+        /// <summary>Vex wins more overall but loses hard to Zed, whom everyone plays. Galio has no lane like that.</summary>
+        private static Dictionary<string, List<Standing>> BlindField()
+        {
+            var field = Standings();
+            Standing Mid(int champion) => field["mid"].Single(s => s.Champion == champion);
+            Mid(Zed).PickRate = .12;
+            Mid(Ahri).PickRate = .01;
+            Mid(Vex).PickRate = Mid(Galio).PickRate = .05;
+            Mid(Vex).Worst[Zed] = new Record { Games = 4000, Wins = 1600 };
+            Mid(Vex).Worst[Ahri] = new Record { Games = 4000, Wins = 1200 }; // worse still, but hardly anyone picks Ahri
+            Mid(Galio).Worst[Zed] = new Record { Games = 4000, Wins = 1960 };
+            return field;
+        }
+
+        private static readonly HashSet<int> VexOrGalio = new HashSet<int> { Vex, Galio };
+
+        [Fact]
+        public void A_blind_pick_avoids_the_lane_it_is_likely_to_lose()
+        {
+            var counter = PickAdvisor.Suggest(DraftWith(), "mid", null, null, VexOrGalio, BlindField(), All, null, 5);
+            Assert.Equal(Vex, counter[0].Champion.Id); // by strength alone Vex is the better pick
+
+            var blind = PickAdvisor.Suggest(DraftWith(), "mid", null, null, VexOrGalio, BlindField(), All, null, 5, true);
+            Assert.Equal(new[] { Galio, Vex }, Ids(blind));
+            Assert.Equal("Zed", blind[1].Hardest.Name); // the common one, not the rare one that is worse
+            Assert.Equal(.4, blind[1].HardestRecord.WinRate, 3);
+            Assert.Contains("Few bad lanes", blind[0].Reasons);
+            Assert.DoesNotContain("Few bad lanes", blind[1].Reasons);
+            Assert.All(blind, p => Assert.Null(p.Lane));
+        }
+
+        [Fact]
+        public void A_blind_pick_is_a_usual_pick_for_the_role()
+        {
+            var field = BlindField();
+            field["mid"].Single(s => s.Champion == Talon).PickRate = .002; // strong on paper, but hardly anyone plays it there
+            field["mid"].Single(s => s.Champion == Talon).WinRate = .56;
+            Assert.DoesNotContain(Talon, Ids(PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, field, All, null, 9, true)));
+            Assert.Contains(Talon, Ids(PickAdvisor.Suggest(DraftWith(), "mid", null, null, null, field, All, null, 9)));
+        }
+
+        [Fact]
+        public void A_banned_champion_is_no_risk_to_a_blind_pick()
+        {
+            var draft = DraftWith();
+            draft.Taken.Add(Zed);
+            var blind = PickAdvisor.Suggest(draft, "mid", null, null, VexOrGalio, BlindField(), All, null, 5, true);
+            Assert.Equal(Vex, blind[0].Champion.Id);
+            Assert.Null(blind[0].Hardest);
+        }
+
+        [Fact]
+        public void A_blind_pick_leans_on_what_both_teams_have()
+        {
+            // Three magic champions on my team: the physical pick is the one the team is missing
+            var draft = DraftWith();
+            draft.Allies = new[] { Vex, Ahri, Amumu }.Select(c => new Draft.Seat { Champion = c }).ToList();
+            var blind = PickAdvisor.Suggest(draft, "mid", null, null, new HashSet<int> { Talon, Malphite }, Standings(), All, null, 5, true);
+            Assert.Equal(Talon, blind[0].Champion.Id);
+            Assert.Contains("Adds the physical damage your team lacks", blind[0].Reasons);
         }
 
         // ---- Remembering answers ----
@@ -251,6 +323,8 @@ namespace RiftKey.Tests
         {
             public int Asked;
             public bool IsDown, AreProfilesDown;
+            public string TierAsked, RankAsked, Tip = "";
+            public Dictionary<int, Record> Pool;
             public readonly List<string> People = new List<string>();
             private Task<T> Answer<T>(T value)
             {
@@ -258,18 +332,36 @@ namespace RiftKey.Tests
                 return IsDown ? Task.FromException<T>(new IOException("down")) : Task.FromResult(value);
             }
             public Task<Champions> GetChampionsAsync() => Answer(All);
-            public Task<Dictionary<string, List<Standing>>> GetStandingsAsync(Champions champions) => Answer(Standings());
-            public Task<Matchup> GetMatchupAsync(Champion champion, Champion opponent, string role) =>
-                Answer(new Matchup { LaneWinner = opponent.Name, Tip = "Careful", Against = { [opponent.Id] = new Record { Games = 100, Wins = 50 } } });
+            public Task<StandingsBook> GetStandingsAsync(Champions champions, string tier)
+            {
+                TierAsked = tier;
+                return Answer(new StandingsBook { Roles = Standings(), Rank = StatRanks.Ladder(tier)[0], Source = "u.gg" });
+            }
+            public Task<LaneTable> GetLaneAsync(Champion champion, Champion other, string role, string rank)
+            {
+                RankAsked = rank;
+                return Answer(new LaneTable { Against = { [other?.Id ?? 0] = new Record { Games = 100, Wins = 50 } }, Sources = { "u.gg", "Lolalytics" }, Stale = { "Lolalytics" } });
+            }
+            public Task<Matchup> GetMatchupAsync(Champion champion, Champion opponent, string role, string rank, string version) => Answer(new Matchup
+            {
+                LaneWinner = opponent?.Name ?? "", Tip = Tip, Setup = new Setup
+                {
+                    Source = "OP.GG, for this exact matchup", PrimaryTree = new Named { Name = "Resolve" }, Keystone = new Named { Name = "Aftershock", Icon = "k.png" },
+                    Primary = { new Named { Name = "Shield Bash" } }, Shards = { new Named { Name = "Health" } }, Spells = { new Named { Name = "Flash" }, new Named { Name = "Teleport" } },
+                    Start = { new Named { Name = "Health Potion", Count = 2 } }, Core = { new Named { Name = "Hollow Radiance" } }, Boots = new Named { Name = "Mercury's Treads" },
+                    Skills = { new Named { Key = "Q", Name = "Winds of War" } }
+                }
+            });
+            public Task<Dictionary<int, Record>> GetPoolAsync(Person person) => Answer(Pool);
             public Task<Profile> GetProfileAsync(Person person) { People.Add(person.Name); if (AreProfilesDown) return Task.FromException<Profile>(new IOException("down")); return Answer(new Profile { Tier = "GOLD", Division = 2 }); }
         }
 
-        private (LiveTracker Live, FakeLeague League, FakeStats Stats, List<Dictionary<string, object>> Shown) Track()
+        private (LiveTracker Live, FakeLeague League, FakeStats Stats, List<Dictionary<string, object>> Shown) Track(Func<Person, string> tierOf = null)
         {
             var league = new FakeLeague();
             var stats = new FakeStats();
             var shown = new List<Dictionary<string, object>>();
-            var live = new LiveTracker(league, stats, new Log(new AppPaths(_folder, _folder)), m => shown.Add(Json.ParseObject(Json.Compact(m))));
+            var live = new LiveTracker(league, stats, new Log(new AppPaths(_folder, _folder)), m => shown.Add(Json.ParseObject(Json.Compact(m))), tierOf);
             return (live, league, stats, shown);
         }
 
@@ -324,9 +416,11 @@ namespace RiftKey.Tests
             private readonly Task<Champions> _champions;
             public SlowStats(Task<Champions> champions) { _champions = champions; }
             public Task<Champions> GetChampionsAsync() => _champions;
-            public Task<Dictionary<string, List<Standing>>> GetStandingsAsync(Champions champions) => throw new NotSupportedException();
-            public Task<Matchup> GetMatchupAsync(Champion champion, Champion opponent, string role) => throw new NotSupportedException();
+            public Task<StandingsBook> GetStandingsAsync(Champions champions, string tier) => throw new NotSupportedException();
+            public Task<LaneTable> GetLaneAsync(Champion champion, Champion other, string role, string rank) => throw new NotSupportedException();
+            public Task<Matchup> GetMatchupAsync(Champion champion, Champion opponent, string role, string rank, string version) => throw new NotSupportedException();
             public Task<Profile> GetProfileAsync(Person person) => throw new NotSupportedException();
+            public Task<Dictionary<int, Record>> GetPoolAsync(Person person) => throw new NotSupportedException();
         }
 
         [Fact]
@@ -365,6 +459,98 @@ namespace RiftKey.Tests
             Assert.Equal("ready", shown.Last().Text("state"));
             Assert.Equal("Zed", shown.Last().Map("opponent").Text("name"));
             Assert.NotEmpty(shown.Last().Items("picks"));
+        }
+
+        private const string EmptyDraft = @"{""localPlayerCellId"":0,""myTeam"":[{""cellId"":0,""championId"":0,""assignedPosition"":""middle""}],""theirTeam"":[]}";
+        private const string LockedDraft = @"{""localPlayerCellId"":0,""myTeam"":[{""cellId"":0,""championId"":3,""assignedPosition"":""middle""}],""theirTeam"":[{""cellId"":5,""championId"":238}],
+            ""actions"":[[{""type"":""pick"",""actorCellId"":0,""championId"":3,""completed"":true}]]}";
+
+        [Fact]
+        public async Task Blind_picks_until_the_lane_opponent_shows_and_the_player_can_switch()
+        {
+            var (live, league, _, shown) = Track();
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(EmptyDraft);
+            await live.SetOpenAsync(true);
+            Assert.Equal("blind", shown.Last().Text("mode"));
+            Assert.NotEmpty(shown.Last().Items("picks"));
+            Assert.Null(shown.Last()["lane"]);
+
+            league.Draft = Json.ParseObject(ZedDraft);
+            await live.PollAsync();
+            Assert.Equal("counter", shown.Last().Text("mode"));
+            live.ChooseMode("blind");
+            Assert.Equal("blind", shown.Last().Text("mode"));
+            Assert.Null(shown.Last()["lane"]); // a blind pick does not ask about one opponent
+            live.ChooseMode("nonsense");
+            Assert.Equal("blind", shown.Last().Text("mode"));
+            live.ChooseMode("counter");
+            Assert.Equal("ready", shown.Last().Text("lane"));
+        }
+
+        [Fact]
+        public async Task Stats_follow_the_rank_on_the_accounts_card()
+        {
+            var (live, league, stats, shown) = Track(me => me?.Name == "Me" ? "diamond" : null);
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(ZedDraft);
+            await live.SetOpenAsync(true);
+            Assert.Equal(("diamond", "diamond"), (stats.TierAsked, stats.RankAsked));
+            Assert.Empty(stats.People); // the card already knew, so nobody was looked up
+            var line = shown.Last().Map("stats");
+            Assert.Equal("Diamond", line.Text("rank"));
+            Assert.Equal(new[] { "u.gg", "Lolalytics" }, line.List("sources"));
+            Assert.Equal(new[] { "Lolalytics" }, line.List("stale"));
+        }
+
+        [Fact]
+        public async Task Without_a_card_the_rank_comes_from_the_players_profile()
+        {
+            var (live, league, stats, shown) = Track();
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(ZedDraft);
+            await live.SetOpenAsync(true);
+            Assert.Equal("GOLD", stats.TierAsked);
+            Assert.Equal("Gold", shown.Last().Map("stats").Text("rank"));
+        }
+
+        [Fact]
+        public async Task My_own_champions_reach_the_picks()
+        {
+            var (live, league, stats, shown) = Track();
+            stats.Pool = new Dictionary<int, Record> { [Talon] = new Record { Games = 80, Wins = 56 } };
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(EmptyDraft);
+            await live.SetOpenAsync(true);
+            Assert.True(shown.Last().Flag("hasPool"));
+            var talon = shown.Last().Items("picks").Single(p => p.Map("face").Text("name") == "Talon");
+            Assert.Equal(80, talon.Map("mine").Whole("games"));
+        }
+
+        [Fact]
+        public async Task A_locked_pick_shows_runes_build_and_skills_and_only_a_tip_worth_showing()
+        {
+            var (live, league, stats, shown) = Track();
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(LockedDraft);
+            await live.SetOpenAsync(true);
+            var locked = shown.Last().Map("locked");
+            Assert.Equal("Galio", locked.Map("face").Text("name"));
+            Assert.Null(locked["tip"]); // the sites had nothing specific, so nothing is shown
+            var setup = locked.Map("setup");
+            Assert.Equal("Aftershock", setup.Map("runes").Map("primary").Map("keystone").Text("name"));
+            Assert.Equal(new[] { "Flash", "Teleport" }, setup.Items("spells").Select(s => s.Text("name")));
+            Assert.Equal(2, setup.Items("start").Single().Whole("count"));
+            Assert.Equal("Mercury's Treads", setup.Map("boots").Text("name"));
+            Assert.Equal("Q", setup.Items("skills").Single().Text("key"));
+            Assert.Equal("behind", locked.Text("early"));
+
+            (live, league, stats, shown) = Track();
+            stats.Tip = "Hold Shield of Durand until Zed lands Death Mark (R).";
+            league.Phase = "ChampSelect";
+            league.Draft = Json.ParseObject(LockedDraft);
+            await live.SetOpenAsync(true);
+            Assert.Equal(stats.Tip, shown.Last().Map("locked").Text("tip"));
         }
 
         [Fact]
